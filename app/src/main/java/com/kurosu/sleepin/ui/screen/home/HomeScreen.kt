@@ -101,6 +101,11 @@ fun HomeScreen(
         )
     }
 
+    // Marks the pager move started by our own animateScrollToPage call (top bar arrows or menu
+    // sheet) instead of a user swipe. Programmatic jumps can cross intermediate pages, so the
+    // header should show the requested target week instead of those intermediate weeks.
+    var isProgrammaticWeekAnimation by remember(pagerState) { mutableStateOf(false) }
+
     // Sync ViewModel week state when the user finishes swiping the HorizontalPager.
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
@@ -117,8 +122,23 @@ fun HomeScreen(
     LaunchedEffect(uiState.selectedWeek, uiState.activeTimetableId, pageCount) {
         val targetPage = (uiState.selectedWeek - 1).coerceIn(0, pageCount - 1)
         if (pagerState.currentPage != targetPage) {
-            pagerState.animateScrollToPage(targetPage)
+            isProgrammaticWeekAnimation = true
+            try {
+                pagerState.animateScrollToPage(targetPage)
+            } finally {
+                isProgrammaticWeekAnimation = false
+            }
         }
+    }
+
+    // Week shown in the header follows the pager page closest to the viewport while the user is
+    // swiping, so the week subtitle, quick-return badge and arrow state change together with the
+    // page movement instead of waiting for settledPage after the swipe animation has finished.
+    // During a programmatic jump the header shows the requested week immediately.
+    val displayedWeek = if (isProgrammaticWeekAnimation) {
+        uiState.selectedWeek
+    } else {
+        (pagerState.currentPage + 1).coerceIn(1, pageCount)
     }
 
     Scaffold(
@@ -160,7 +180,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             AnimatedContent(
-                                targetState = uiState.selectedWeek,
+                                targetState = displayedWeek,
                                 transitionSpec = {
                                     if (targetState > initialState) {
                                         (slideInVertically { height -> height / 2 } + fadeIn()) togetherWith
@@ -179,7 +199,7 @@ fun HomeScreen(
                                 )
                             }
                             val currentSemesterWeek = uiState.currentWeek
-                            if (currentSemesterWeek != null && currentSemesterWeek != uiState.selectedWeek) {
+                            if (currentSemesterWeek != null && currentSemesterWeek != displayedWeek) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
@@ -201,8 +221,8 @@ fun HomeScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { viewModel.onWeekChanged(uiState.selectedWeek - 1) },
-                        enabled = uiState.selectedWeek > 1
+                        onClick = { viewModel.onWeekChanged(displayedWeek - 1) },
+                        enabled = displayedWeek > 1
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -210,8 +230,8 @@ fun HomeScreen(
                         )
                     }
                     IconButton(
-                        onClick = { viewModel.onWeekChanged(uiState.selectedWeek + 1) },
-                        enabled = uiState.selectedWeek < uiState.totalWeeks
+                        onClick = { viewModel.onWeekChanged(displayedWeek + 1) },
+                        enabled = displayedWeek < uiState.totalWeeks
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -314,9 +334,13 @@ fun HomeScreen(
                                     dates = pageUi?.weekDates ?: uiState.weekDates,
                                     periods = uiState.periods,
                                     courses = pageUi?.courses ?: uiState.courses,
-                                    todayColumnIndex = pageUi?.todayColumnIndex ?: uiState.todayColumnIndex,
-                                    currentTimePeriodOffset = pageUi?.currentTimePeriodOffset
-                                        ?: uiState.currentTimePeriodOffset,
+                                    // Only fall back while the per-week snapshot for this page is
+                                    // missing. Using the selected week's highlight as a fallback for
+                                    // existing snapshots would paint today's highlight and the
+                                    // current-time line on neighboring weeks while a swipe is still
+                                    // playing, then drop them once the settle update arrives.
+                                    todayColumnIndex = if (pageUi != null) pageUi.todayColumnIndex else uiState.todayColumnIndex,
+                                    currentTimePeriodOffset = if (pageUi != null) pageUi.currentTimePeriodOffset else uiState.currentTimePeriodOffset,
                                     onCourseClick = { clicked -> selectedCourse = clicked },
                                     verticalScrollState = sharedVerticalScrollState,
                                     rowHeight = courseRowHeightDp.dp,
@@ -341,7 +365,7 @@ fun HomeScreen(
                 selectedTimetable = uiState.selectedTimetable,
                 selectedSchedule = uiState.selectedSchedule,
                 timetableOptions = uiState.timetables,
-                selectedWeek = uiState.selectedWeek,
+                selectedWeek = displayedWeek,
                 totalWeeks = uiState.totalWeeks,
                 onTimetableSelected = viewModel::onTimetableSelected,
                 onWeekChange = viewModel::onWeekChanged,
